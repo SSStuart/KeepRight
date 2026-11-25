@@ -205,6 +205,7 @@ namespace KeepRight
 
                         vehicle.Driver.Tasks.DriveToPosition(targetRoadPosition, taskSpeed, VehicleDrivingFlags.DriveAroundObjects | VehicleDrivingFlags.DriveAroundPeds | VehicleDrivingFlags.DriveAroundVehicles | VehicleDrivingFlags.IgnorePathFinding | VehicleDrivingFlags.FollowTraffic | VehicleDrivingFlags.RespectIntersections, 3);
                         uint taskTimeout = Game.GameTime + 10000;
+                        UseTurnSignalForSeconds(vehicle, 10);
                         while (Vector3.DistanceSquared(vehicle.Position, targetRoadPosition) > 10 * 10)
                         {
                             GameFiber.Sleep(100);
@@ -218,6 +219,10 @@ namespace KeepRight
                             if (Settings.DEBUG && drawLine != null)
                                 drawLine.Abort();
                         }
+                        UseTurnSignalForSeconds(vehicle, 2 + MathHelper.GetRandomInteger(3));
+                    } else if ((!isPlayerSirenOn || (Settings.ENABLE_BIG_VEHICLE_SIREN_ON && vehicle.IsBig)) && (isOnLeftSideOfRoad || doesLaneToRightExist) && isRightLaneOccupied)
+                    {
+                        UseTurnSignalForSeconds(vehicle, 2 + MathHelper.GetRandomInteger(2));
                     }
                 });
 
@@ -241,6 +246,18 @@ namespace KeepRight
             return isVehicleValid && !isVehicleAlreadyChangingOrTimedOut && isVehicleInFrontOfPlayer && isDriverTaskFree && isVehicleDrivingFastEnough && isVehicleHeadingSimilarToPlayer && isPlayerJustBehindVehicle && !vehicle.IsSirenOn;
         }
 
+        private static void UseTurnSignalForSeconds(Vehicle vehicle, int seconds)
+        {
+            GameFiber.StartNew(delegate
+            {
+                uint turnSignalTimeout = Game.GameTime + (uint)seconds * 1000;
+                while (Game.GameTime < turnSignalTimeout && vehicle.Exists())
+                {
+                    vehicle.IndicatorLightsStatus = VehicleIndicatorLightsStatus.RightOnly;
+                    GameFiber.Yield();
+                }
+            });
+        }
         private static void OnUnload(bool variable)
         {
             Game.LogTrivial("Unloading...");
