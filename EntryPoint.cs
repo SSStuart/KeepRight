@@ -94,7 +94,7 @@ namespace KeepRight
 
                 NativeFunction.Natives.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
                     nodeCheckPos.X, nodeCheckPos.Y, nodeCheckPos.Z,
-                    out Vector3 nodePos, out float nodeHeading, 0, 3.0f, 0f);
+                    out Vector3 nodePos, out float _, 0, 3.0f, 0f);
 
                 vehicle.Metadata.KR_isGoingRight = true;
 
@@ -107,7 +107,7 @@ namespace KeepRight
 
                     NativeFunction.Natives.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
                        nodeCheckPos.X, nodeCheckPos.Y, nodeCheckPos.Z,
-                       out nodePos, out float _, 0, 3.0f, 0f);
+                       out nodePos, out float nodeHeading, 0, 3.0f, 0f);
                     NativeFunction.Natives.GET_ROAD_BOUNDARY_USING_HEADING(
                         nodeCheckPos.X, nodeCheckPos.Y, nodeCheckPos.Z,
                         vehicle.Heading, out Vector3 roadBoundPos);
@@ -147,27 +147,10 @@ namespace KeepRight
                     if ((!isPlayerSirenOn || (Settings.ENABLE_BIG_VEHICLE_SIREN_ON && vehicle.IsBig)) && (isOnLeftSideOfRoad || doesLaneToRightExist) && !isRightLaneOccupied && MathHelper.GetRandomSingle(0, 1) < mergeChance)
                     {
                         float taskSpeed = Math.Max(vehicle.Speed, 5);
-                        Vector3 targetRoadPosition = vehicle.GetOffsetPosition(new Vector3(isOnHighway ? 5 : 4, 5 + 3 * taskSpeed, 0));
-                        Vector3 turnCheckPosition = vehicle.GetOffsetPositionFront(20);
-                        NativeFunction.Natives.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
-                           turnCheckPosition.X, turnCheckPosition.Y, turnCheckPosition.Z,
-                           out Vector3 targetNodePos, out float turnCheckHeading, 0, 3.0f, 0f);
-                        if (Math.Abs(vehicle.Heading - turnCheckHeading) > 20)
-                            return;
+                        float laneChangeForwardDistance = 5 + 3 * taskSpeed;
 
-                        float targetXOffset = vehicle.GetPositionOffset(targetNodePos).X - vehicle.GetPositionOffset(nodePos).X;
-                        targetRoadPosition.X -= MathHelper.Clamp(targetXOffset, -4, 4);
-
-                        bool isTargetOnRoad = false;
-                        int retryNb = 0;
-                        do
-                        {
-                            targetRoadPosition = vehicle.GetOffsetPosition(new Vector3(isOnHighway ? 5 : 4, (3 - retryNb) * taskSpeed, 0));
-                            isTargetOnRoad = NativeFunction.Natives.IS_POINT_ON_ROAD<bool>(targetRoadPosition.X, targetRoadPosition.Y, targetRoadPosition.Z, vehicle);
-                            retryNb++;
-                        }
-                        while (!isTargetOnRoad && retryNb < 3);
-                        if (!isTargetOnRoad)
+                        Vector3 targetRoadPosition = GetLaneChangeEndPos(vehicle, isOnHighway) ?? Vector3.Zero;
+                        if (targetRoadPosition == Vector3.Zero)
                             return;
 
                         NativeFunction.Natives.GET_VEHICLE_NODE_PROPERTIES(
@@ -206,7 +189,7 @@ namespace KeepRight
                         vehicle.Driver.Tasks.DriveToPosition(targetRoadPosition, taskSpeed, VehicleDrivingFlags.DriveAroundObjects | VehicleDrivingFlags.DriveAroundPeds | VehicleDrivingFlags.DriveAroundVehicles | VehicleDrivingFlags.IgnorePathFinding | VehicleDrivingFlags.FollowTraffic | VehicleDrivingFlags.RespectIntersections, 3);
                         uint taskTimeout = Game.GameTime + 10000;
                         UseTurnSignalForSeconds(vehicle, 10);
-                        while (Vector3.DistanceSquared(vehicle.Position, targetRoadPosition) > 10 * 10)
+                        while (Vector3.DistanceSquared(vehicle.Position, targetRoadPosition) > (taskSpeed > 5 ? 10 * 10 : 3 * 3) && Game.GameTime < taskTimeout)
                         {
                             GameFiber.Sleep(100);
                         }
@@ -246,6 +229,59 @@ namespace KeepRight
             return isVehicleValid && !isVehicleAlreadyChangingOrTimedOut && isVehicleInFrontOfPlayer && isDriverTaskFree && isVehicleDrivingFastEnough && isVehicleHeadingSimilarToPlayer && isPlayerJustBehindVehicle && !vehicle.IsSirenOn;
         }
 
+        private static Vector3? GetLaneChangeEndPos(Vehicle vehicle, bool isOnHighway)
+        {
+            if (!vehicle.Exists()) return null;
+
+            Vector3 targetPos;
+            float taskSpeed = Math.Max(vehicle.Speed, 5);
+            float laneChangeForwardDistance = 5 + 2 * taskSpeed;
+
+            // Get first node in front (20m)
+            Vector3 nearNodeCheckPos = vehicle.GetOffsetPositionFront(20);
+            NativeFunction.Natives.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
+               nearNodeCheckPos.X, nearNodeCheckPos.Y, nearNodeCheckPos.Z,
+               out Vector3 nearNodePos, out float nearNodeHeading, 0, 3.0f, 0f);
+
+            // Get second node in front of the first one (20m)
+            Vector3 nextNodeCheckPos = GetOffsetPosition(nearNodePos, nearNodeHeading, new Vector3(0, 20, 0));
+            NativeFunction.Natives.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
+               nextNodeCheckPos.X, nextNodeCheckPos.Y, nextNodeCheckPos.Z,
+               out Vector3 _, out float nextNodeHeading, 0, 3.0f, 0f);
+
+            float averageHeading = (nearNodeHeading + nextNodeHeading) / 2f;
+            bool isTargetOnRoad;
+            int retryNb = 1;
+            if (Math.Abs(averageHeading - vehicle.Heading) > 15)
+            {
+                // Out-of-range node turn data, use basic vehicle offset
+                do
+                {
+                    targetPos = vehicle.GetOffsetPosition(new Vector3(isOnHighway ? 5 : 4, laneChangeForwardDistance - retryNb, 0));
+                    isTargetOnRoad = NativeFunction.Natives.IS_POINT_ON_ROAD<bool>(targetPos.X, targetPos.Y, targetPos.Z, vehicle);
+                    retryNb += 3;
+                }
+                while (!isTargetOnRoad && retryNb <= 30);
+                if (!isTargetOnRoad)
+                    return null;
+
+            } else { 
+                // Node turn acceptable, adjusting distance
+                bool isStraigth = Math.Abs(nearNodeHeading - nextNodeHeading) < 2;
+                do
+                {
+                    targetPos = GetOffsetPosition(vehicle.Position, averageHeading, new Vector3(isOnHighway ? 5 : 4 + (isStraigth ? 0: (taskSpeed / 15f)), laneChangeForwardDistance - retryNb, 0));
+                    isTargetOnRoad = NativeFunction.Natives.IS_POINT_ON_ROAD<bool>(targetPos.X, targetPos.Y, targetPos.Z, vehicle);
+                    retryNb += 3;
+                }
+                while (!isTargetOnRoad && retryNb <= 30);
+                if (!isTargetOnRoad)
+                    return null;
+            }
+
+            return targetPos;
+        }
+
         private static void UseTurnSignalForSeconds(Vehicle vehicle, int seconds)
         {
             GameFiber.StartNew(delegate
@@ -258,6 +294,21 @@ namespace KeepRight
                 }
             });
         }
+
+        private static Vector3 GetOffsetPosition(Vector3 position, float heading, Vector3 offset)
+        {
+            float radians = heading * (float)(Math.PI / 180.0);
+
+            float sin = (float)Math.Sin(radians);
+            float cos = (float)Math.Cos(radians);
+
+            return new Vector3(
+                position.X + offset.X * cos - offset.Y * sin,
+                position.Y + offset.X * sin + offset.Y * cos,
+                position.Z + offset.Z
+            );
+        }
+
         private static void OnUnload(bool variable)
         {
             Game.LogTrivial("Unloading...");
