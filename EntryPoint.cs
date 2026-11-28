@@ -39,7 +39,7 @@ namespace KeepRight
                 {
                     while (true)
                     {
-                        if (((Settings.CHECK_KEY != Keys.None && Game.IsKeyDown(Settings.CHECK_KEY)) || (Settings.CHECK_CONT_BUTTON != ControllerButtons.None && Game.IsControllerButtonDown(Settings.CHECK_CONT_BUTTON))) 
+                        if (((Settings.CHECK_KEY != Keys.None && Game.IsKeyDown(Settings.CHECK_KEY)) || (Settings.CHECK_CONT_BUTTON != ControllerButtons.None && Game.IsControllerButtonDown(Settings.CHECK_CONT_BUTTON)))
                             && Game.LocalPlayer.Character.Exists() && Game.LocalPlayer.Character.IsInAnyVehicle(false) && Game.LocalPlayer.Character.CurrentVehicle.Speed > 2)
                             CheckForVehicles();
                         GameFiber.Yield();
@@ -203,7 +203,8 @@ namespace KeepRight
                                 drawLine.Abort();
                         }
                         UseTurnSignalForSeconds(vehicle, 2 + MathHelper.GetRandomInteger(3));
-                    } else if ((!isPlayerSirenOn || (Settings.ENABLE_BIG_VEHICLE_SIREN_ON && vehicle.IsBig)) && (isOnLeftSideOfRoad || doesLaneToRightExist) && isRightLaneOccupied)
+                    }
+                    else if ((!isPlayerSirenOn || (Settings.ENABLE_BIG_VEHICLE_SIREN_ON && vehicle.IsBig)) && (isOnLeftSideOfRoad || doesLaneToRightExist) && isRightLaneOccupied)
                     {
                         UseTurnSignalForSeconds(vehicle, 2 + MathHelper.GetRandomInteger(2));
                     }
@@ -265,12 +266,14 @@ namespace KeepRight
                 if (!isTargetOnRoad)
                     return null;
 
-            } else { 
+            }
+            else
+            {
                 // Node turn acceptable, adjusting distance
                 bool isStraigth = Math.Abs(nearNodeHeading - nextNodeHeading) < 2;
                 do
                 {
-                    targetPos = GetOffsetPosition(vehicle.Position, averageHeading, new Vector3(isOnHighway ? 5 : 4 + (isStraigth ? 0: (taskSpeed / 15f)), laneChangeForwardDistance - retryNb, 0));
+                    targetPos = GetOffsetPosition(vehicle.Position, averageHeading, new Vector3(isOnHighway ? 5 : 4 + (isStraigth ? 0 : (taskSpeed / 15f)), laneChangeForwardDistance - retryNb, 0));
                     isTargetOnRoad = NativeFunction.Natives.IS_POINT_ON_ROAD<bool>(targetPos.X, targetPos.Y, targetPos.Z, vehicle);
                     retryNb += 3;
                 }
